@@ -89,7 +89,7 @@ fetch_page() {
     headers+=(-H "Referer: $referer")
   fi
   while (( attempt <= max_attempts )); do
-    if "${curl_base[@]}" "${headers[@]}" "$url" >"$raw"; then
+    if "${curl_base[@]}" ${headers[@]+"${headers[@]}"} "$url" >"$raw"; then
       if ! iconv -f gbk -t utf-8 "$raw" >"$output" 2>/dev/null; then
         python3 - "$raw" "$output" <<'PY'
 import pathlib
@@ -110,7 +110,7 @@ PY
     fi
     if [[ "$url" == https://* ]]; then
       local fallback="http://${url#https://}"
-      if "${curl_base[@]}" "${headers[@]}" "$fallback" >"$raw"; then
+      if "${curl_base[@]}" ${headers[@]+"${headers[@]}"} "$fallback" >"$raw"; then
         if ! iconv -f gbk -t utf-8 "$raw" >"$output" 2>/dev/null; then
           python3 - "$raw" "$output" <<'PY'
 import pathlib
@@ -143,7 +143,7 @@ base = max(delay, 10.0)
 print(f"{base:.2f}")
 PY
 )
-    echo "请求失败（尝试 $attempt/$max_attempts，错误码 $last_error）：$url。将等待 ${wait_seconds}s 后重试" >&2
+    echo "请求失败（尝试 ${attempt}/${max_attempts}，错误码 ${last_error}）：${url}。将等待 ${wait_seconds}s 后重试" >&2
     sleep "$wait_seconds"
     ((attempt++))
   done
@@ -156,8 +156,7 @@ process_catalog() {
   local COOKIE_JAR="$TMP_DIR/cookies.txt"
   local CATALOG_HTML="$TMP_DIR/catalog.html"
   local CATALOG_DATA="$TMP_DIR/catalog.tsv"
-  local -A volume_counters=()
-  UA="curl/7.81.0"
+  UA="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
   curl_base=(curl -fsSL --compressed --retry 3 --retry-delay 2 -A "$UA" -b "$COOKIE_JAR" -c "$COOKIE_JAR")
 
   fetch_page "$CATALOG_URL" "https://www.wenku8.net/index.php" "$CATALOG_HTML"
@@ -180,6 +179,7 @@ process_catalog() {
       VOLUME)
         volume_raw="$col1"
         volume_safe="$col2"
+        volume_chapter_index=0
         mkdir -p "$novel_dir/$volume_safe"
         echo "  卷：$volume_raw"
         ;;
@@ -211,7 +211,7 @@ process_catalog() {
               [[ -z "$image_url" ]] && continue
               ext="${image_name##*.}"
               [[ "$ext" == "$image_name" ]] && ext="jpg"
-              ext="${ext,,}"
+              ext=$(printf '%s' "$ext" | tr '[:upper:]' '[:lower:]')
               printf -v img_prefix "%04d" "$image_counter"
               dest="$chapter_dir/${img_prefix}.${ext}"
               if [[ -e "$dest" && -s "$dest" ]]; then
@@ -228,10 +228,8 @@ process_catalog() {
           ((++chapter_count))
           continue
         fi
-        chapter_index=${volume_counters["$volume_dir"]:-0}
-        chapter_index=$((chapter_index + 1))
-        volume_counters["$volume_dir"]=$chapter_index
-        printf -v chapter_prefix "%03d" "$chapter_index"
+        volume_chapter_index=$((volume_chapter_index + 1))
+        printf -v chapter_prefix "%03d" "$volume_chapter_index"
         chapter_path="$volume_dir/${chapter_prefix}_${chapter_safe}.txt"
         if [[ -e "$chapter_path" ]]; then
           if [[ -s "$chapter_path" ]]; then
@@ -259,13 +257,13 @@ process_catalog() {
 }
 
 declare -a UNIQUE_URLS=()
-declare -A seen_urls=()
-for url in "${URLS[@]}"; do
+for url in ${URLS[@]+"${URLS[@]}"}; do
   [[ -z "$url" ]] && continue
-  if [[ -z "${seen_urls[$url]+x}" ]]; then
-    UNIQUE_URLS+=("$url")
-    seen_urls["$url"]=1
-  fi
+  _seen=0
+  for _u in ${UNIQUE_URLS[@]+"${UNIQUE_URLS[@]}"}; do
+    [[ "$_u" == "$url" ]] && { _seen=1; break; }
+  done
+  [[ "$_seen" == 0 ]] && UNIQUE_URLS+=("$url")
 done
 
 echo "待处理任务："
@@ -274,7 +272,7 @@ for idx in "${!UNIQUE_URLS[@]}"; do
 done
 
 task_idx=1
-for catalog in "${UNIQUE_URLS[@]}"; do
+for catalog in ${UNIQUE_URLS[@]+"${UNIQUE_URLS[@]}"}; do
   echo "===== 开始任务 #$task_idx: $catalog ====="
   process_catalog "$catalog"
   echo "===== 任务 #$task_idx 完成 ====="
