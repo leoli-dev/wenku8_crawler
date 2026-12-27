@@ -58,12 +58,17 @@ if [[ ${#URLS[@]} -eq 0 ]]; then
 fi
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# 優先使用專案 .venv 內的 python（安裝 opencc 的地方），否則退回系統 python3
+PYTHON_BIN="python3"
+if [[ -x "$SCRIPT_DIR/.venv/bin/python" ]]; then
+  PYTHON_BIN="$SCRIPT_DIR/.venv/bin/python"
+fi
 declare -a curl_base=()
 
 sleep_with_jitter() {
   local base="$1"
   local duration
-  duration=$(python3 - "$base" <<'PY'
+  duration=$("$PYTHON_BIN" - "$base" <<'PY'
 import random
 import sys
 
@@ -91,7 +96,7 @@ fetch_page() {
   while (( attempt <= max_attempts )); do
     if "${curl_base[@]}" ${headers[@]+"${headers[@]}"} "$url" >"$raw"; then
       if ! iconv -f gbk -t utf-8 "$raw" >"$output" 2>/dev/null; then
-        python3 - "$raw" "$output" <<'PY'
+        "$PYTHON_BIN" - "$raw" "$output" <<'PY'
 import pathlib
 import sys
 
@@ -112,7 +117,7 @@ PY
       local fallback="http://${url#https://}"
       if "${curl_base[@]}" ${headers[@]+"${headers[@]}"} "$fallback" >"$raw"; then
         if ! iconv -f gbk -t utf-8 "$raw" >"$output" 2>/dev/null; then
-          python3 - "$raw" "$output" <<'PY'
+          "$PYTHON_BIN" - "$raw" "$output" <<'PY'
 import pathlib
 import sys
 
@@ -136,7 +141,7 @@ PY
       return 1
     fi
     local wait_seconds
-    wait_seconds=$(python3 - "$DELAY" <<'PY'
+    wait_seconds=$("$PYTHON_BIN" - "$DELAY" <<'PY'
 import sys
 delay = float(sys.argv[1])
 base = max(delay, 10.0)
@@ -160,7 +165,7 @@ process_catalog() {
   curl_base=(curl -fsSL --compressed --retry 3 --retry-delay 2 -A "$UA" -b "$COOKIE_JAR" -c "$COOKIE_JAR")
 
   fetch_page "$CATALOG_URL" "https://www.wenku8.net/index.php" "$CATALOG_HTML"
-  python3 "$SCRIPT_DIR/scripts/parse_catalog.py" "$CATALOG_HTML" "$CATALOG_URL" >"$CATALOG_DATA"
+  "$PYTHON_BIN" "$SCRIPT_DIR/scripts/parse_catalog.py" "$CATALOG_HTML" "$CATALOG_URL" >"$CATALOG_DATA"
 
   novel_title=""
   novel_safe=""
@@ -202,7 +207,7 @@ process_catalog() {
           printf -v chapter_html '%s/chapter_%04d.html' "$TMP_DIR" "$chapter_count"
           fetch_page "$chapter_url" "$CATALOG_URL" "$chapter_html"
           image_list="$chapter_dir/.images.txt"
-          python3 "$SCRIPT_DIR/scripts/extract_images.py" "$chapter_html" "$chapter_url" >"$image_list"
+          "$PYTHON_BIN" "$SCRIPT_DIR/scripts/extract_images.py" "$chapter_html" "$chapter_url" >"$image_list"
           if [[ ! -s "$image_list" ]]; then
             echo "        未在插图章节中找到图片链接" >&2
           else
@@ -244,7 +249,10 @@ process_catalog() {
         fi
         printf -v chapter_html '%s/chapter_%04d.html' "$TMP_DIR" "$chapter_count"
         fetch_page "$chapter_url" "$CATALOG_URL" "$chapter_html"
-        python3 "$SCRIPT_DIR/scripts/extract_content.py" "$chapter_html" >"$chapter_path"
+        chapter_tmp="${chapter_path}.tmp"
+        "$PYTHON_BIN" "$SCRIPT_DIR/scripts/extract_content.py" "$chapter_html" \
+          | "$PYTHON_BIN" "$SCRIPT_DIR/scripts/to_simplified.py" >"$chapter_tmp"
+        mv -f "$chapter_tmp" "$chapter_path"
         rm -f "$chapter_html"
         echo "        保存至 $chapter_path"
         ((++chapter_count))
